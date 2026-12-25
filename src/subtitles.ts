@@ -171,6 +171,14 @@ export function parsePreferredLangs(slang: string, fallbackLang: "zh" | "en"): s
   return out;
 }
 
+/** Within Chinese: 0 Traditional, 1 unmarked, 2 Simplified. */
+export function chineseScriptRank(suffix: string): number {
+  const text = suffix.normalize("NFC").toLowerCase();
+  if (/(^|[^a-z])(zh[-_](tw|hk|mo|hant)|cht|tc|big5)([^a-z]|$)|繁/.test(text)) return 0;
+  if (/(^|[^a-z])(zh[-_](cn|sg|hans)|chs|sc|gb)([^a-z]|$)|[简簡]/.test(text)) return 2;
+  return 1;
+}
+
 function langRank(lang: string, preferredLangs: string[]): number {
   if (!lang || preferredLangs.length === 0) return preferredLangs.length;
   const idx = preferredLangs.indexOf(lang);
@@ -253,6 +261,10 @@ export function matchSubtitles(
     if (a.tier !== b.tier) return a.tier - b.tier;
     const langDiff = langRank(a.lang, preferredLangs) - langRank(b.lang, preferredLangs);
     if (langDiff !== 0) return langDiff;
+    if (a.lang === "zh" && b.lang === "zh") {
+      const scriptDiff = chineseScriptRank(stemOf(a.name)) - chineseScriptRank(stemOf(b.name));
+      if (scriptDiff !== 0) return scriptDiff;
+    }
     if (a.ext !== b.ext) return a.ext === "ass" ? -1 : 1;
     return compareNames(a.name, b.name);
   });

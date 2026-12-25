@@ -135,10 +135,12 @@ export function authenticatedStreamUrl(url: string, cfg: ConnectionConfig, secre
 }
 
 export function urlBelongsTo(url: string, cfg: ConnectionConfig): boolean {
-  const origin = originOf(cfg).toLowerCase();
-  const alt = `${cfg.scheme}://${cfg.host}`.toLowerCase();
-  const lower = stripPlaybackWrapper(url).toLowerCase();
-  return lower.startsWith(origin) || lower.startsWith(`${alt}/`) || lower === alt;
+  const match = stripPlaybackWrapper(url).match(/^(https?):\/\/([^/?#]+)/i);
+  if (!match || match[1].toLowerCase() !== cfg.scheme) return false;
+  const hostport = match[2].toLowerCase();
+  const port = hostport.match(/:(\d+)$/);
+  const host = port ? hostport.slice(0, port.index) : hostport;
+  return host === cfg.host.toLowerCase() && (port ? port[1] : effectivePort({ scheme: cfg.scheme, port: "" })) === effectivePort(cfg);
 }
 
 export function parsePastedLocation(raw: string): Partial<ConnectionConfig> | null {

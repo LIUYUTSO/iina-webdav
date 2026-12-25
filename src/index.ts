@@ -1,4 +1,3 @@
-import { base64Encode } from "./base64";
 import { connectionId, isUsableConnection, loadConnection, loadPassword, sanitize } from "./connections";
 import { debug, describeConn, error as logError, warn } from "./debug";
 import { pluginLang, t } from "./i18n";
@@ -42,21 +41,12 @@ function applyConnection(cfg: unknown, secret?: unknown): void {
     password = loadPassword(next);
   }
   debug("set-connection", describeConn(connection));
-  applyAuthHeaders(next, password);
 }
 
 function currentPassword(cfg: ConnectionConfig, explicit?: string): string {
   if (typeof explicit === "string" && explicit !== "") return explicit;
   if (password) return password;
   return loadPassword(cfg);
-}
-
-function allowPlaylistStreams(): void {
-  try {
-    mpv.set("load-unsafe-playlists", "yes");
-  } catch (error) {
-    warn(`set load-unsafe-playlists failed: ${error}`);
-  }
 }
 
 const FAST_START_OPTIONS: ReadonlyArray<[string, string]> = [
@@ -70,43 +60,11 @@ const FAST_START_OPTIONS: ReadonlyArray<[string, string]> = [
   ["demuxer-mkv-subtitle-preroll", "no"],
 ];
 
-function preferFastStart(): void {
-  // A seekable HTTP stream makes lavf walk every moof/mdat in a fragmented
-  // MP4 before the first frame. That walk is the whole file, so a 100MB
-  // open takes as long as the download and a 2GB open takes minutes.
-  // fflags=+ignidx returns after the first fragment. seekable=1 still lets
-  // a single mdat-then-moov file jump to the index with one Range request.
-  // Do not set force-seekable; it forces that full walk.
-  for (const [key, value] of FAST_START_OPTIONS) {
-    try {
-      mpv.set(key, value);
-    } catch (error) {
-      warn(`set ${key} failed: ${error}`);
-    }
-  }
-}
-
-function applyAuthHeaders(cfg: ConnectionConfig, secret: string): void {
-  allowPlaylistStreams();
-  preferFastStart();
-  if (cfg.insecure) {
-    try {
-      mpv.set("tls-verify", "no");
-    } catch (error) {
-      warn(`set tls-verify failed: ${error}`);
-    }
-  }
-  if (!cfg.username) return;
-  const token = base64Encode(`${cfg.username}:${secret}`);
-  const header = `Authorization: Basic ${token}`;
-  try {
-    mpv.set("http-header-fields", header);
-    mpv.set("file-local-options/http-header-fields", header);
-  } catch (error) {
-    warn(`set http-header-fields failed: ${error}`);
-  }
-}
-
+// Every option is file-local and set only for URLs of the saved server, so other
+// playback in IINA keeps its own settings and never sees the password.
+// Credentials travel in the URL userinfo, not in http-header-fields: ffmpeg
+// repeats custom headers on a redirect (a WebDAV server may 302 to a CDN), but
+// userinfo stays with the original host.
 function injectAuthForUrl(url: string): void {
   const cfg = isUsableConnection(connection) ? connection : loadConnection();
   if (!isUsableConnection(cfg) || !urlBelongsTo(url, cfg)) {
@@ -117,26 +75,14 @@ function injectAuthForUrl(url: string): void {
   const publicUrl = stripPlaybackWrapper(url);
   const title = titleFromUrl(publicUrl);
   debug("on_load match", publicUrl, describeConn(cfg));
-  for (const [key, value] of FAST_START_OPTIONS) {
+  const options: Array<[string, string]> = [...FAST_START_OPTIONS, ["force-media-title", title]];
+  if (cfg.insecure) options.push(["tls-verify", "no"]);
+  for (const [key, value] of options) {
     try {
-      mpv.set(key, value);
       mpv.set(`file-local-options/${key}`, value);
     } catch (error) {
       warn(`on_load option ${key} failed: ${error}`);
     }
-  }
-  try {
-    mpv.set("file-local-options/force-media-title", title);
-  } catch (error) {
-    warn(`on_load force-media-title failed: ${error}`);
-  }
-  if (cfg.insecure) {
-    mpv.set("file-local-options/tls-verify", "no");
-  }
-  if (cfg.username) {
-    const token = base64Encode(`${cfg.username}:${secret}`);
-    mpv.set("file-local-options/http-header-fields", `Authorization: Basic ${token}`);
-    debug("on_load injected basic auth", cfg.username, secret ? "password=yes" : "password=empty");
   }
   const stream = authenticatedStreamUrl(publicUrl, cfg, secret);
   if (stream !== url) {
@@ -309,11 +255,7 @@ async function loadSubtitlesForUrl(rawUrl: string): Promise<void> {
 function takePlayRequest(data: PlayRequest): PlaylistEntry[] {
   if (data && data.connection) applyConnection(data.connection, data.password);
   const cfg = isUsableConnection(connection) ? connection : loadConnection();
-  const secret = cfg ? currentPassword(cfg, data && data.password) : "";
-  if (isUsableConnection(cfg)) {
-    applyAuthHeaders(cfg, secret);
-    if (data && data.dirSnapshots) seedDirSnapshots(cfg, data.dirSnapshots);
-  }
+  if (isUsableConnection(cfg) && data && data.dirSnapshots) seedDirSnapshots(cfg, data.dirSnapshots);
   return entriesFrom(data);
 }
 
@@ -393,12 +335,6 @@ function hello(): void {
 }
 
 debug("main entry loaded", describeConn(connection));
-allowPlaylistStreams();
-if (isUsableConnection(connection)) {
-  applyAuthHeaders(connection, currentPassword(connection));
-} else {
-  preferFastStart();
-}
 hello();
 event.on("iina.file-loaded", (url) => {
   void loadSubtitlesForUrl(currentPlaybackUrl(url));

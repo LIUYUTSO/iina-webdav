@@ -103,6 +103,13 @@ const cfg: ConnectionConfig = {
 };
 eq(mediaUrl(cfg, "/webdav/a b.mkv"), "https://nas.local:443/webdav/a%20b.mkv", "media url");
 eq(collectionUrl(cfg, "/webdav"), "https://nas.local:443/webdav/", "collection url");
+assert(!urlBelongsTo("https://nas.local:4430/webdav/x.mkv", cfg), "longer port is another server");
+assert(!urlBelongsTo("https://nas.local.evil.com/x.mkv", cfg), "longer host is another server");
+assert(!urlBelongsTo("http://nas.local:443/x.mkv", cfg), "other scheme is another server");
+assert(
+  !urlBelongsTo("http://localhost:8000/x.mkv", { ...cfg, scheme: "http", host: "localhost", port: "80" }),
+  "port 80 does not claim 8000",
+);
 assert(urlBelongsTo("https://nas.local:443/webdav/x.mkv", cfg), "url belongs with port");
 assert(urlBelongsTo("https://nas.local/webdav/x.mkv", cfg), "url belongs without port");
 eq(titleFromUrl("http://nas.local:5005/Sample%20Videos/01.%E6%A0%B7%E4%BE%8B.mp4"), "01.样例.mp4", "title from url");
@@ -395,6 +402,16 @@ eq(relSnap.subtitles, ["/webdav/Movies/Dune.zh.srt"], "snapshot keeps only srt/a
 eq(relSnap.videos, ["/webdav/Movies/Dune.mkv"], "snapshot records videos");
 
 // Subtitle language detection & preference parsing
+eq(
+  matchSubtitles("/m/A.mkv", { videos: ["/m/A.mkv"], subtitles: ["/m/A.zh-CN.srt", "/m/A.zh-TW.srt"] }, ["zh"])[0].name,
+  "A.zh-TW.srt",
+  "Traditional before Simplified",
+);
+eq(
+  matchSubtitles("/m/A.mkv", { videos: ["/m/A.mkv"], subtitles: ["/m/A.chs.ass", "/m/A.cht.srt"] }, ["zh"])[0].name,
+  "A.cht.srt",
+  "cht before chs even when chs is ass",
+);
 eq(detectSubtitleLang("zh"), "zh", "lang zh");
 eq(detectSubtitleLang("chs.default"), "zh", "lang chs");
 eq(detectSubtitleLang("zh-Hans"), "zh", "lang zh-Hans");
@@ -513,7 +530,7 @@ eq(parsePreferredLangs("", "zh"), ["zh"], "parsePreferredLangs falls back to plu
   };
   eq(
     matchSubtitles("/Anime/[VCB-Studio] Frieren [01][1080p].mkv", anime, ["zh"]).map((m) => m.name),
-    ["[VCB-Studio] Frieren [01][1080p].sc.ass", "[VCB-Studio] Frieren [01][1080p].tc.ass"],
+    ["[VCB-Studio] Frieren [01][1080p].tc.ass", "[VCB-Studio] Frieren [01][1080p].sc.ass"],
     "anime episode 01 loads only episode 01 subtitles",
   );
 }
